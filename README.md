@@ -1,1 +1,83 @@
 # ClipForge
+
+A fast, privacy-first, open-source clipboard manager for **Windows, Linux and
+macOS**. ClipForge captures what you copy, keeps a local searchable history, and
+puts it back on the clipboard in one keystroke.
+
+- **Local-first and private** — clipboard data never leaves your machine; there is
+  no telemetry and no network code in the app.
+- **Fast** — SQLite with FTS5 search, keyset pagination and an image store that
+  keeps list queries off the blob path. Designed for 50,000+ entries.
+- **Native feel** — Tauri 2 with the OS webview: small binaries, low memory.
+- **Open** — MIT licensed, documented architecture, contribution-friendly.
+
+## Status
+
+Phase 1 (foundation) is implemented and tested:
+
+| Area | State |
+| --- | --- |
+| Architecture, stack decisions, risk register | ✅ [docs/architecture.md](docs/architecture.md) |
+| SQLite schema + embedded migrations | ✅ [migrations/0001_init.sql](migrations/0001_init.sql), [docs/database.md](docs/database.md) |
+| Storage: entries, dedupe/promotion, soft delete, retention, trimming | ✅ `clipforge-core` (59 tests) |
+| Search: FTS5 trigram + LIKE fallback, filters, keyset pagination | ✅ |
+| Classification (text/code/url/email/image/files), previews, hashing | ✅ |
+| Privacy gate: excluded apps, sensitive-content detection, size limits | ✅ |
+| Settings validation + persistence | ✅ |
+| Custom collections | ✅ |
+| Measured 50k-entry performance baseline | ✅ [docs/performance.md](docs/performance.md) |
+| React/Tailwind UI shell (verified in browser) | 🚧 read-only, no capture yet |
+| Tauri shell (commands, tray, global shortcut, clipboard monitor) | 🚧 IPC commands done; OS integration Phase 2–4 |
+| Encryption at rest (SQLCipher) | ⏳ Phase 5, not implemented |
+| Installers, signing, release automation | ⏳ Phase 7 |
+
+Clipboard monitoring does **not** ship yet; see the roadmap in
+[docs/architecture.md](docs/architecture.md#9-roadmap). Nothing in this repository
+claims to work that has not been tested.
+
+## Repository layout
+
+```text
+crates/clipforge-core/   Platform-independent logic (Rust library)
+  src/storage/           SQLite: migrations, entries, collections
+  tests/history.rs       Storage/search integration tests
+src-tauri/               Tauri shell: commands + OS integration (Phase 2+)
+src/                     React + TypeScript + Tailwind frontend
+migrations/              SQL migrations (embedded into the binary)
+docs/                    Architecture, database design
+scripts/                 Developer utilities
+.github/workflows/       CI: test/build on macOS, Windows, Linux
+```
+
+## Development
+
+Prerequisites: Rust stable, Node.js 20+, pnpm 10.
+
+```bash
+pnpm install            # frontend dependencies
+pnpm test               # Vitest unit tests
+pnpm build              # TypeScript + Vite production build
+
+cargo test -p clipforge-core            # core unit + storage tests
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+The core crate has no OS or GUI dependencies, so `cargo test -p clipforge-core`
+runs identically on every platform and in CI.
+
+## Design principles
+
+1. Cross-platform correctness over convenience; OS differences are explicit.
+2. Privacy by default: local storage, no content in logs, exclusions first.
+3. Small, testable modules; the core never depends on the UI or Tauri.
+4. Measure before claiming performance.
+5. No placeholder features presented as finished.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

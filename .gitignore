@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+target/
+
+# Frontend build output
+dist/
+dist-ssr/
+*.local
+
+# Tauri build output
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+
+# Logs and local databases
+*.log
+*.db
+*.db-wal
+*.db-shm
+
+# Test / coverage artifacts
+coverage/
+playwright-report/
+test-results/

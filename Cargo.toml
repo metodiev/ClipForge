@@ -1,0 +1,32 @@
+[workspace]
+members = ["crates/clipforge-core", "src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["ClipForge contributors"]
+repository = "https://github.com/metodiev/ClipForge"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
+
+[profile.dev]
+# Tauri and the webview stack are slow in debug builds; keep dependencies at
+# opt-level 1 so `tauri dev` stays responsive.
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
