@@ -190,6 +190,72 @@ pub fn remove_excluded_app(
     Ok(removed)
 }
 
+/// Sidebar statistics: total, pinned, favorites, sensitive and per-category.
+#[tauri::command]
+pub fn history_stats(
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<clipforge_core::storage::entries::HistoryStats> {
+    with_db(&state, |db| db.history_stats())
+}
+
+#[tauri::command]
+pub fn create_collection(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    description: Option<String>,
+) -> CommandResult<Collection> {
+    with_db(&state, |db| {
+        db.create_collection(&name, description.as_deref())
+    })
+}
+
+#[tauri::command]
+pub fn update_collection(
+    state: State<'_, Arc<AppState>>,
+    id: i64,
+    name: String,
+    description: Option<String>,
+) -> CommandResult<()> {
+    with_db(&state, |db| {
+        db.update_collection(id, &name, description.as_deref())
+    })
+}
+
+#[tauri::command]
+pub fn delete_collection(state: State<'_, Arc<AppState>>, id: i64) -> CommandResult<()> {
+    with_db(&state, |db| db.delete_collection(id))
+}
+
+#[tauri::command]
+pub fn add_to_collection(
+    state: State<'_, Arc<AppState>>,
+    collection_id: i64,
+    entry_id: i64,
+) -> CommandResult<bool> {
+    with_db(&state, |db| db.add_to_collection(collection_id, entry_id))
+}
+
+#[tauri::command]
+pub fn remove_from_collection(
+    state: State<'_, Arc<AppState>>,
+    collection_id: i64,
+    entry_id: i64,
+) -> CommandResult<bool> {
+    with_db(&state, |db| {
+        db.remove_from_collection(collection_id, entry_id)
+    })
+}
+
+/// Collections that contain an entry, used to render the preview panel's
+/// assignment state.
+#[tauri::command]
+pub fn collections_for_entry(
+    state: State<'_, Arc<AppState>>,
+    entry_id: i64,
+) -> CommandResult<Vec<i64>> {
+    with_db(&state, |db| db.collection_ids_for_entry(entry_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

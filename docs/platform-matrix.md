@@ -24,6 +24,10 @@ Legend: ✅ verified · 🟡 compiled and unit-tested, not exercised on real har
 | Capture policy + classification + secret detection | 41 unit tests in `clipforge-core` |
 | Storage, search, retention, collections | 11 integration tests in `crates/clipforge-core/tests/history.rs` |
 | IPC JSON contract | 5 tests in `crates/clipforge-core/tests/ipc_contract.rs` + `monitor::tests::status_keys_match_the_typescript_type` |
+| Collections filter + sidebar statistics | 2 tests in `crates/clipforge-core/tests/history.rs` |
+| UI logic (grouping, paging merge, selection, view queries, settings validation) | 42 Vitest unit tests |
+| UI components and end-to-end UI flow | 17 jsdom/Testing Library tests, including an App test that drives the real `backend.ts` wrapper against the mock backend |
+| Infinite scroll | Manually verified in a browser: 50 → 100 rows on scroll |
 | Copy-back payload reconstruction (text/HTML/image/files) | 5 tests in `src-tauri/src/commands.rs` |
 | PNG encode/decode used by the image path | 3 tests in `src-tauri/src/platform/mod.rs` |
 | On-disk persistence and WAL | 2 tests in `src-tauri/tests/persistence.rs` |

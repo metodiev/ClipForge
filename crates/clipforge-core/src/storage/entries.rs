@@ -35,6 +35,8 @@ pub struct EntryQuery {
     /// Entries that look like credentials are included by default; the UI can
     /// hide them.
     pub include_sensitive: bool,
+    /// Restricts the page to entries in this collection.
+    pub collection_id: Option<i64>,
     pub cursor: Option<EntryCursor>,
     pub limit: u32,
 }
@@ -49,6 +51,7 @@ impl Default for EntryQuery {
             created_after: None,
             created_before: None,
             include_sensitive: true,
+            collection_id: None,
             cursor: None,
             limit: 50,
         }
@@ -68,6 +71,21 @@ impl EntryQuery {
 pub struct Page {
     pub entries: Vec<ClipboardEntry>,
     pub next_cursor: Option<EntryCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryCount {
+    pub category: Category,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryStats {
+    pub total: u64,
+    pub pinned: u64,
+    pub favorites: u64,
+    pub sensitive: u64,
+    pub by_category: Vec<CategoryCount>,
 }
 
 /// Shortest query handled by the trigram FTS index; shorter terms use LIKE.
@@ -195,6 +213,14 @@ impl Database {
         }
         if !query.include_sensitive {
             filters.push("e.is_sensitive = 0".into());
+        }
+        if let Some(collection_id) = query.collection_id {
+            filters.push(
+                "EXISTS (SELECT 1 FROM collection_entries ce
+                          WHERE ce.entry_id = e.id AND ce.collection_id = ?)"
+                    .into(),
+            );
+            values.push(Value::Integer(collection_id));
         }
         if let Some(after) = query.created_after {
             filters.push("e.created_at >= ?".into());
@@ -378,6 +404,50 @@ impl Database {
             [],
             |row| row.get::<_, i64>(0),
         )? as u64)
+    }
+
+    /// Sidebar statistics in a single round trip.
+    pub fn history_stats(&self) -> Result<HistoryStats> {
+        let (total, pinned, favorites, sensitive) = self.conn().query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(is_pinned), 0),
+                    COALESCE(SUM(is_favorite), 0),
+                    COALESCE(SUM(is_sensitive), 0)
+             FROM clipboard_entries WHERE deleted_at IS NULL",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)? as u64,
+                    row.get::<_, i64>(1)? as u64,
+                    row.get::<_, i64>(2)? as u64,
+                    row.get::<_, i64>(3)? as u64,
+                ))
+            },
+        )?;
+
+        let mut statement = self.conn().prepare(
+            "SELECT category, COUNT(*) FROM clipboard_entries
+             WHERE deleted_at IS NULL GROUP BY category",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+        })?;
+        let mut by_category = Vec::new();
+        for row in rows {
+            let (category, count) = row?;
+            if let Some(category) = Category::parse(&category) {
+                by_category.push(CategoryCount { category, count });
+            }
+        }
+        by_category.sort_by_key(|entry| entry.category.as_str());
+
+        Ok(HistoryStats {
+            total,
+            pinned,
+            favorites,
+            sensitive,
+            by_category,
+        })
     }
 }
 

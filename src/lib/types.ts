@@ -43,6 +43,7 @@ export interface EntryQuery {
   pinned_only?: boolean;
   favorites_only?: boolean;
   include_sensitive?: boolean;
+  collection_id?: number;
   cursor?: EntryCursor;
   limit: number;
 }
@@ -91,6 +92,19 @@ export interface MonitorStatus {
 }
 
 export type AppMatchKind = "bundle_id" | "exe_name" | "wm_class";
+
+export interface CategoryCount {
+  category: Category;
+  count: number;
+}
+
+export interface HistoryStats {
+  total: number;
+  pinned: number;
+  favorites: number;
+  sensitive: number;
+  by_category: CategoryCount[];
+}
 
 export interface ExcludedApp {
   id: number;

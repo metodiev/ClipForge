@@ -30,7 +30,8 @@ Phase 1 (foundation) is implemented and tested:
 | Capture: text, HTML, PNG images, file lists | 🟡 implemented, needs a real desktop to verify |
 | Copy-back to the clipboard (all four payload kinds) | ✅ payload reconstruction tested; clipboard write needs a desktop |
 | Platform source attribution | ✅ macOS · 🟡 Windows · ⛔ Linux (documented) |
-| React/Tailwind UI: list, search, preview, pin/favorite, pause, live refresh | ✅ build + browser-verified |
+| UI: day-grouped list, infinite scroll, search, preview, pin/favorite, collections, settings | ✅ 59 frontend tests + browser-verified |
+| Keyboard: ↑/↓, Enter to copy, Delete, P/F, / and ⌘F | ✅ tested |
 | System tray, global shortcut, autostart | ⏳ Phase 4 |
 | Encryption at rest (SQLCipher) | ⏳ Phase 5, not implemented |
 | Installers, signing, release automation | ⏳ Phase 7 |
@@ -62,8 +63,11 @@ Prerequisites: Rust stable, Node.js 20+, pnpm 10.
 ```bash
 pnpm install            # frontend dependencies
 pnpm tauri dev          # run the desktop app (captures the clipboard)
-pnpm test               # Vitest unit tests
+pnpm test               # Vitest unit + component tests
 pnpm build              # TypeScript + Vite production build
+
+# Work on the UI without Rust: an in-memory backend with realistic data.
+VITE_CLIPFORGE_MOCK=1 pnpm dev
 
 cargo test --workspace                  # core, shell and storage tests
 cargo test -p clipforge --test clipboard -- --ignored   # real clipboard round-trip
@@ -74,6 +78,18 @@ cargo fmt --all --check
 The core crate has no OS or GUI dependencies, so `cargo test -p clipforge-core`
 runs identically on every platform and in CI. The clipboard integration tests are
 `#[ignore]`d because they overwrite your clipboard and need a desktop session.
+
+## Using ClipForge
+
+| Action | Shortcut |
+| --- | --- |
+| Focus search | `⌘F` / `Ctrl+F` or `/` |
+| Move selection | `↑` / `↓` |
+| Copy selected entry back | `Enter` or double-click |
+| Delete selected entry | `Delete` |
+| Pin / favourite selected entry | `P` / `F` |
+| Clear search | `Esc` |
+| Pause or resume capture | Toolbar button or the monitor banner |
 
 ## Design principles
 

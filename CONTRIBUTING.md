@@ -39,6 +39,23 @@ pnpm test
 pnpm build
 ```
 
+## UI development without Rust
+
+The frontend can run against an in-memory backend with realistic data. This is
+how the UI is developed and reviewed without building the desktop shell:
+
+```bash
+VITE_CLIPFORGE_MOCK=1 pnpm dev
+```
+
+`src/lib/mock-backend.ts` implements the same snake_case IPC contract as the Rust
+commands; it is excluded from production bundles (the flag is a compile-time
+constant, so the import is dead-code eliminated). When you add a command, add it
+to the mock as well, and add a component or App test under `src/`.
+
+Component tests use jsdom via a `@vitest-environment jsdom` docblock; pure logic
+tests stay in the default node environment because they are faster.
+
 ## Code guidelines
 
 - Handle every `Result`; never swallow errors silently.

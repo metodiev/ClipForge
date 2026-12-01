@@ -56,6 +56,13 @@ pub fn run() {
             commands::list_excluded_apps,
             commands::add_excluded_app,
             commands::remove_excluded_app,
+            commands::history_stats,
+            commands::create_collection,
+            commands::update_collection,
+            commands::delete_collection,
+            commands::add_to_collection,
+            commands::remove_from_collection,
+            commands::collections_for_entry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClipForge");

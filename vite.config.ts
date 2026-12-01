@@ -18,6 +18,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+    // Component tests opt into jsdom with a `@vitest-environment jsdom` docblock.
+    server: { deps: { inline: ["@tauri-apps/api"] } },
   },
 });

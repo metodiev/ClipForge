@@ -6,10 +6,18 @@ import type {
   Collection,
   EntryQuery,
   ExcludedApp,
+  HistoryStats,
   MonitorStatus,
   Page,
   Settings,
 } from "./types";
+
+/**
+ * UI development mode: an in-memory backend with realistic data, enabled with
+ * `VITE_CLIPFORGE_MOCK=1`. The flag is a compile-time constant, so normal
+ * production builds exclude the mock module entirely.
+ */
+export const MOCK_MODE = import.meta.env.VITE_CLIPFORGE_MOCK === "1";
 
 /**
  * The webview runs in a plain browser during `pnpm dev`, where there is no Rust
@@ -17,12 +25,17 @@ import type {
  * instead of failing.
  */
 export function backendAvailable(): boolean {
+  if (MOCK_MODE) return true;
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!backendAvailable()) {
     throw new Error("ClipForge backend is not available outside the desktop app.");
+  }
+  if (MOCK_MODE) {
+    const mock = await import("./mock-backend");
+    return mock.invokeMock<T>(command, args ?? {});
   }
   return invoke<T>(command, args);
 }
@@ -90,3 +103,35 @@ export function removeExcludedApp(id: number): Promise<boolean> {
 
 /** Fires when the backend stored an entry. The payload contains ids only. */
 export const HISTORY_CHANGED_EVENT = "clipforge://history-changed";
+
+export function historyStats(): Promise<HistoryStats> {
+  return call<HistoryStats>("history_stats");
+}
+
+export function createCollection(name: string, description?: string | null): Promise<Collection> {
+  return call<Collection>("create_collection", { name, description: description ?? null });
+}
+
+export function updateCollection(
+  id: number,
+  name: string,
+  description?: string | null,
+): Promise<void> {
+  return call<void>("update_collection", { id, name, description: description ?? null });
+}
+
+export function deleteCollection(id: number): Promise<void> {
+  return call<void>("delete_collection", { id });
+}
+
+export function addToCollection(collection_id: number, entry_id: number): Promise<boolean> {
+  return call<boolean>("add_to_collection", { collection_id, entry_id });
+}
+
+export function removeFromCollection(collection_id: number, entry_id: number): Promise<boolean> {
+  return call<boolean>("remove_from_collection", { collection_id, entry_id });
+}
+
+export function collectionsForEntry(entry_id: number): Promise<number[]> {
+  return call<number[]>("collections_for_entry", { entry_id });
+}

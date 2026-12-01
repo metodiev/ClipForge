@@ -5,141 +5,92 @@ import { EntryList } from "./components/EntryList";
 import { MonitorBanner } from "./components/MonitorBanner";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { SearchBar } from "./components/SearchBar";
-import { Sidebar, type View } from "./components/Sidebar";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { Sidebar } from "./components/Sidebar";
+import { Toast, type ToastMessage } from "./components/Toast";
+import { useEntryFeed } from "./hooks/useEntryFeed";
 import {
   HISTORY_CHANGED_EVENT,
+  addToCollection,
   backendAvailable,
   clearHistory,
+  collectionsForEntry,
   copyEntry,
+  createCollection,
+  deleteCollection,
   deleteEntry,
+  historyStats,
   listCollections,
-  listEntries,
   monitorStatus,
+  removeFromCollection,
   setFavorite,
   setMonitoring,
   setPinned,
 } from "./lib/backend";
-import type { ClipboardEntry, Collection, EntryCursor, EntryQuery, MonitorStatus } from "./lib/types";
+import { clampSelection, moveSelection } from "./lib/feed";
+import type { ClipboardEntry, Collection, HistoryStats, MonitorStatus, Theme } from "./lib/types";
+import { emptyMessage, viewTitle, type View } from "./lib/view";
 
-const PAGE_SIZE = 50;
-type ThemeChoice = "system" | "light" | "dark";
-
-function initialTheme(): ThemeChoice {
-  const stored = typeof localStorage === "undefined" ? null : localStorage.getItem("clipforge.theme");
+function initialTheme(): Theme {
+  if (typeof localStorage === "undefined") return "system";
+  const stored = localStorage.getItem("clipforge.theme");
   return stored === "light" || stored === "dark" ? stored : "system";
 }
 
-function buildQuery(view: View, text: string, cursor?: EntryCursor): EntryQuery {
-  const query: EntryQuery = {
-    limit: PAGE_SIZE,
-    include_sensitive: true,
-    pinned_only: view.kind === "pinned",
-    favorites_only: view.kind === "favorites",
-  };
-  if (view.kind === "category") {
-    query.category = view.category;
-  }
-  const trimmed = text.trim();
-  if (trimmed) {
-    query.text = trimmed;
-  }
-  if (cursor) {
-    query.cursor = cursor;
-  }
-  return query;
-}
-
-function emptyMessage(view: View, searching: boolean): string {
-  if (searching) {
-    return "No entries match this search.";
-  }
-  if (!backendAvailable()) {
-    return "Run `pnpm tauri dev` to start the desktop app and capture clipboard content.";
-  }
-  switch (view.kind) {
-    case "pinned":
-      return "Pin an entry to keep it at hand.";
-    case "favorites":
-      return "Mark entries as favorites to find them quickly.";
-    case "category":
-      return "Nothing captured in this category yet.";
-    default:
-      return "Copy something and it will appear here.";
-  }
-}
+const isTyping = (target: EventTarget | null): boolean => {
+  const element = target as HTMLElement | null;
+  if (!element) return false;
+  const tag = element.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || element.isContentEditable;
+};
 
 export default function App() {
   const available = backendAvailable();
+
   const [view, setView] = useState<View>({ kind: "all" });
   const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [entries, setEntries] = useState<ClipboardEntry[]>([]);
-  const [cursor, setCursor] = useState<EntryCursor | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [stats, setStats] = useState<HistoryStats | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState<ThemeChoice>(initialTheme);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [membership, setMembership] = useState<number[]>([]);
   const [status, setStatus] = useState<MonitorStatus | null>(null);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [togglingMonitor, setTogglingMonitor] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const requestToken = useRef(0);
+  const toastId = useRef(0);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 150);
-    return () => window.clearTimeout(timer);
-  }, [search]);
+  const feed = useEntryFeed({ view, search, enabled: available, refreshToken });
+  const { entries } = feed;
 
-  useEffect(() => {
-    const root = document.documentElement;
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-    root.classList.toggle("dark", theme === "dark" || (theme === "system" && prefersDark));
-    localStorage.setItem("clipforge.theme", theme);
-  }, [theme]);
+  const notify = useCallback((text: string, tone: ToastMessage["tone"] = "info") => {
+    toastId.current += 1;
+    setToast({ id: toastId.current, text, tone });
+  }, []);
 
-  const query = useMemo(
-    () => buildQuery(view, debouncedSearch),
-    [view, debouncedSearch],
+  const fail = useCallback(
+    (cause: unknown) => notify(cause instanceof Error ? cause.message : String(cause), "error"),
+    [notify],
   );
 
-  useEffect(() => {
-    if (!available) {
-      setEntries([]);
-      setCursor(null);
-      return;
-    }
-    const token = ++requestToken.current;
-    setLoading(true);
-    setError(null);
-    listEntries(query)
-      .then((page) => {
-        if (token !== requestToken.current) return;
-        setEntries(page.entries);
-        setCursor(page.next_cursor);
-        setSelectedId((current) =>
-          current !== null && page.entries.some((entry) => entry.id === current)
-            ? current
-            : (page.entries[0]?.id ?? null),
-        );
-      })
-      .catch((cause: unknown) => {
-        if (token !== requestToken.current) return;
-        setError(cause instanceof Error ? cause.message : String(cause));
-      })
-      .finally(() => {
-        if (token === requestToken.current) setLoading(false);
-      });
-  }, [available, query, refreshToken]);
-
-  useEffect(() => {
+  const reloadMeta = useCallback(() => {
     if (!available) return;
+    historyStats()
+      .then(setStats)
+      .catch(() => setStats(null));
     listCollections()
       .then(setCollections)
       .catch(() => setCollections([]));
+    monitorStatus()
+      .then(setStatus)
+      .catch(() => setStatus(null));
   }, [available]);
+
+  useEffect(() => {
+    reloadMeta();
+  }, [reloadMeta, refreshToken]);
 
   useEffect(() => {
     if (!available) return;
@@ -154,7 +105,7 @@ export default function App() {
         }
       })
       .catch(() => {
-        // The window may be closing; nothing to recover.
+        /* the window may be closing */
       });
     return () => {
       cancelled = true;
@@ -163,58 +114,83 @@ export default function App() {
   }, [available]);
 
   useEffect(() => {
-    if (!available) return;
-    monitorStatus()
-      .then(setStatus)
-      .catch(() => setStatus(null));
-  }, [available, refreshToken]);
+    const root = document.documentElement;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () =>
+      root.classList.toggle("dark", theme === "dark" || (theme === "system" && media.matches));
+    apply();
+    media.addEventListener("change", apply);
+    try {
+      localStorage.setItem("clipforge.theme", theme);
+    } catch {
+      /* storage can be unavailable in restricted webviews */
+    }
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
+
+  // Keep the selection valid whenever the feed changes.
+  useEffect(() => {
+    setSelectedId((current) => clampSelection(entries, current));
+  }, [entries]);
+
+  // Reveal the selected row when navigating with the keyboard.
+  useEffect(() => {
+    if (selectedId === null) return;
+    const node = document.querySelector<HTMLElement>(`[data-entry-id="${selectedId}"]`);
+    node?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
+  const selectedEntry = useMemo(
+    () => entries.find((entry) => entry.id === selectedId) ?? null,
+    [entries, selectedId],
+  );
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const modifier = event.metaKey || event.ctrlKey;
-      if (modifier && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
-      }
-      if (event.key === "Escape") {
-        setSearch((current) => (current ? "" : current));
-      }
+    if (!available || !selectedEntry) {
+      setMembership([]);
+      return;
+    }
+    let cancelled = false;
+    collectionsForEntry(selectedEntry.id)
+      .then((ids) => {
+        if (!cancelled) setMembership(ids);
+      })
+      .catch(() => {
+        if (!cancelled) setMembership([]);
+      });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  const replaceEntry = useCallback((updated: ClipboardEntry) => {
-    setEntries((current) =>
-      current.map((entry) => (entry.id === updated.id ? updated : entry)),
-    );
-  }, []);
+  }, [available, selectedEntry?.id]);
 
   const handleTogglePin = useCallback(
     (entry: ClipboardEntry) => {
       if (!available) return;
       const next = { ...entry, is_pinned: !entry.is_pinned };
-      replaceEntry(next);
-      setPinned(entry.id, next.is_pinned).catch((cause: unknown) => {
-        replaceEntry(entry);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      });
+      feed.replace(next);
+      setPinned(entry.id, next.is_pinned)
+        .then(reloadMeta)
+        .catch((cause) => {
+          feed.replace(entry);
+          fail(cause);
+        });
     },
-    [available, replaceEntry],
+    [available, feed, reloadMeta, fail],
   );
 
   const handleToggleFavorite = useCallback(
     (entry: ClipboardEntry) => {
       if (!available) return;
       const next = { ...entry, is_favorite: !entry.is_favorite };
-      replaceEntry(next);
-      setFavorite(entry.id, next.is_favorite).catch((cause: unknown) => {
-        replaceEntry(entry);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      });
+      feed.replace(next);
+      setFavorite(entry.id, next.is_favorite)
+        .then(reloadMeta)
+        .catch((cause) => {
+          feed.replace(entry);
+          fail(cause);
+        });
     },
-    [available, replaceEntry],
+    [available, feed, reloadMeta, fail],
   );
 
   const handleCopy = useCallback(
@@ -222,18 +198,12 @@ export default function App() {
       if (!available) return;
       copyEntry(entry.id)
         .then(() => {
-          const now = Date.now();
-          setEntries((current) =>
-            current.map((item) =>
-              item.id === entry.id ? { ...item, last_copied_at: now } : item,
-            ),
-          );
+          feed.replace({ ...entry, last_copied_at: Date.now() });
+          notify("Copied to clipboard");
         })
-        .catch((cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : String(cause)),
-        );
+        .catch(fail);
     },
-    [available],
+    [available, feed, notify, fail],
   );
 
   const handleDelete = useCallback(
@@ -241,68 +211,182 @@ export default function App() {
       if (!available) return;
       deleteEntry(entry.id)
         .then(() => {
-          setEntries((current) => current.filter((item) => item.id !== entry.id));
-          setSelectedId((current) => (current === entry.id ? null : current));
+          feed.remove(entry.id);
+          reloadMeta();
+          notify("Entry deleted");
         })
-        .catch((cause: unknown) =>
-          setError(cause instanceof Error ? cause.message : String(cause)),
-        );
+        .catch(fail);
     },
-    [available],
+    [available, feed, reloadMeta, notify, fail],
   );
-
-  const handleLoadMore = useCallback(() => {
-    if (!available || !cursor || loadingMore) return;
-    setLoadingMore(true);
-    listEntries(buildQuery(view, debouncedSearch, cursor))
-      .then((page) => {
-        setEntries((current) => {
-          const known = new Set(current.map((entry) => entry.id));
-          return [...current, ...page.entries.filter((entry) => !known.has(entry.id))];
-        });
-        setCursor(page.next_cursor);
-      })
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : String(cause)),
-      )
-      .finally(() => setLoadingMore(false));
-  }, [available, cursor, debouncedSearch, loadingMore, view]);
 
   const handleClearHistory = useCallback(() => {
     if (!available) return;
     if (!window.confirm("Clear clipboard history? Pinned and favorite items are kept.")) return;
     clearHistory(false)
-      .then(() => {
-        setEntries((current) => current.filter((entry) => entry.is_pinned || entry.is_favorite));
-        setCursor(null);
+      .then((removed) => {
+        feed.retain((entry) => entry.is_pinned || entry.is_favorite);
+        reloadMeta();
+        notify(removed === 0 ? "Nothing to clear" : `Cleared ${removed} entries`);
       })
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : String(cause)),
-      );
-  }, [available]);
+      .catch(fail);
+  }, [available, feed, reloadMeta, notify, fail]);
 
   const handleToggleMonitoring = useCallback(() => {
     if (!available || !status || togglingMonitor) return;
     setTogglingMonitor(true);
     setMonitoring(status.paused)
-      .then(setStatus)
-      .catch((cause: unknown) =>
-        setError(cause instanceof Error ? cause.message : String(cause)),
-      )
+      .then((next) => {
+        setStatus(next);
+        notify(next.paused ? "Capture paused" : "Capture resumed");
+      })
+      .catch(fail)
       .finally(() => setTogglingMonitor(false));
-  }, [available, status, togglingMonitor]);
+  }, [available, status, togglingMonitor, notify, fail]);
 
-  const selectedEntry = entries.find((entry) => entry.id === selectedId) ?? null;
+  const handleToggleCollection = useCallback(
+    (collectionId: number, entry: ClipboardEntry, member: boolean) => {
+      if (!available) return;
+      const action = member
+        ? removeFromCollection(collectionId, entry.id)
+        : addToCollection(collectionId, entry.id);
+      setMembership((current) =>
+        member ? current.filter((id) => id !== collectionId) : [...current, collectionId],
+      );
+      action
+        .then(() => {
+          listCollections().then(setCollections).catch(() => undefined);
+        })
+        .catch((cause) => {
+          setMembership((current) =>
+            member ? [...current, collectionId] : current.filter((id) => id !== collectionId),
+          );
+          fail(cause);
+        });
+    },
+    [available, fail],
+  );
+
+  const handleCreateCollection = useCallback(
+    async (name: string) => {
+      const created = await createCollection(name);
+      setCollections((current) => [...current, created].sort((a, b) => a.name.localeCompare(b.name)));
+      notify(`Created “${created.name}”`);
+    },
+    [notify],
+  );
+
+  const handleDeleteCollection = useCallback(
+    (collection: Collection) => {
+      if (!window.confirm(`Delete the collection “${collection.name}”? Entries are kept.`)) return;
+      deleteCollection(collection.id)
+        .then(() => {
+          setCollections((current) => current.filter((item) => item.id !== collection.id));
+          if (view.kind === "collection" && view.id === collection.id) {
+            setView({ kind: "all" });
+          }
+          notify(`Deleted “${collection.name}”`);
+        })
+        .catch(fail);
+    },
+    [view, notify, fail],
+  );
+
+  // Global keyboard shortcuts, disabled while typing in a field.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const modifier = event.metaKey || event.ctrlKey;
+      if (modifier && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (event.key === "Escape") {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+        } else if (search) {
+          setSearch("");
+        }
+        return;
+      }
+      if (isTyping(event.target) || modifier) {
+        return;
+      }
+      switch (event.key) {
+        case "ArrowDown":
+          event.preventDefault();
+          setSelectedId((current) => moveSelection(entries, current, 1));
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          setSelectedId((current) => moveSelection(entries, current, -1));
+          break;
+        case "Enter":
+          if (selectedEntry) {
+            event.preventDefault();
+            handleCopy(selectedEntry);
+          }
+          break;
+        case "Delete":
+        case "Backspace":
+          if (selectedEntry) {
+            event.preventDefault();
+            handleDelete(selectedEntry);
+          }
+          break;
+        case "/":
+          event.preventDefault();
+          searchRef.current?.focus();
+          break;
+        case "p":
+        case "P":
+          if (selectedEntry) {
+            event.preventDefault();
+            handleTogglePin(selectedEntry);
+          }
+          break;
+        case "f":
+        case "F":
+          if (selectedEntry) {
+            event.preventDefault();
+            handleToggleFavorite(selectedEntry);
+          }
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    entries,
+    selectedEntry,
+    search,
+    settingsOpen,
+    handleCopy,
+    handleDelete,
+    handleTogglePin,
+    handleToggleFavorite,
+  ]);
+
+  const collectionName =
+    view.kind === "collection"
+      ? collections.find((collection) => collection.id === view.id)?.name
+      : undefined;
 
   return (
     <div className="flex h-full bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
       <Sidebar
         view={view}
+        stats={stats}
         collections={collections}
         onSelect={(next) => {
           setView(next);
           setSelectedId(null);
         }}
+        onCreateCollection={handleCreateCollection}
+        onDeleteCollection={handleDeleteCollection}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -314,17 +398,20 @@ export default function App() {
         ) : null}
 
         {available && status ? (
-          <MonitorBanner
-            status={status}
-            onToggle={handleToggleMonitoring}
-            busy={togglingMonitor}
-          />
+          <MonitorBanner status={status} onToggle={handleToggleMonitoring} busy={togglingMonitor} />
+        ) : null}
+
+        {feed.error ? (
+          <div
+            role="alert"
+            className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-[12px] text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+          >
+            {feed.error}
+          </div>
         ) : null}
 
         <div className="flex items-center justify-between px-4 pt-3">
-          <h1 className="text-[13px] font-semibold">
-            {view.kind === "all" ? "All items" : view.kind === "pinned" ? "Pinned" : view.kind === "favorites" ? "Favorites" : "Category"}
-          </h1>
+          <h1 className="text-[13px] font-semibold">{viewTitle(view, collectionName)}</h1>
           <div className="flex items-center gap-3">
             {available ? (
               <button
@@ -351,83 +438,50 @@ export default function App() {
           value={search}
           onChange={setSearch}
           resultCount={entries.length}
-          loading={loading}
+          loading={feed.loading}
           inputRef={searchRef}
         />
-
-        {error ? (
-          <div className="mx-4 mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-            {error}
-          </div>
-        ) : null}
 
         <div className="flex min-h-0 flex-1">
           <EntryList
             entries={entries}
             selectedId={selectedId}
             onSelect={(entry) => setSelectedId(entry.id)}
+            onActivate={handleCopy}
             onTogglePin={handleTogglePin}
             onToggleFavorite={handleToggleFavorite}
-            emptyMessage={emptyMessage(view, Boolean(debouncedSearch.trim()))}
-            hasMore={cursor !== null}
-            loadingMore={loadingMore}
-            onLoadMore={handleLoadMore}
+            emptyMessage={emptyMessage(view, Boolean(search.trim()), available)}
+            hasMore={feed.hasMore}
+            loadingMore={feed.loadingMore}
+            loading={feed.loading}
+            onLoadMore={feed.loadMore}
           />
           <PreviewPanel
             entry={selectedEntry}
+            collections={collections}
+            membership={membership}
             onCopy={handleCopy}
             onDelete={handleDelete}
+            onTogglePin={handleTogglePin}
+            onToggleFavorite={handleToggleFavorite}
+            onToggleCollection={handleToggleCollection}
           />
         </div>
       </main>
 
-      {settingsOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Settings"
-          className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-6"
-          onClick={() => setSettingsOpen(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl dark:bg-slate-900"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 className="text-sm font-semibold">Appearance</h2>
-            <p className="mt-1 text-[12px] text-slate-500 dark:text-slate-400">
-              Theme applies immediately and is remembered locally.
-            </p>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {(["system", "light", "dark"] as const).map((choice) => (
-                <button
-                  key={choice}
-                  type="button"
-                  onClick={() => setTheme(choice)}
-                  aria-pressed={theme === choice}
-                  className={`rounded-lg border px-2 py-1.5 text-[12px] capitalize ${
-                    theme === choice
-                      ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300"
-                      : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  {choice}
-                </button>
-              ))}
-            </div>
-            <p className="mt-4 text-[11px] text-slate-400 dark:text-slate-500">
-              History capacity, retention, exclusions and shortcuts are configurable in the
-              desktop app (Phase 3–5).
-            </p>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(false)}
-              className="mt-4 w-full rounded-lg bg-slate-900 py-1.5 text-[12px] font-medium text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      ) : null}
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onThemeChange={setTheme}
+        onSaved={() => {
+          reloadMeta();
+          feed.refresh();
+          notify("Settings saved");
+        }}
+      />
+
+      <Toast message={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

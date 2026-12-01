@@ -190,17 +190,53 @@ Measurements are part of Phase 6: a seeded 50k-entry database exercises
 list/search/insert timings in CI and the numbers are recorded in
 `docs/performance.md`. No performance claim is made before that exists.
 
-## 7. Testing strategy
+## 7. User interface
+
+Layout: sidebar (views, category counts, collections) · search bar · history list ·
+preview panel · settings dialog.
+
+**Rendering rules**
+
+- Entries are grouped by local day (Today / Yesterday / date). Grouping is a pure
+  function (`src/lib/feed.ts`) so it is unit-tested rather than eyeballed.
+- Previews never render sensitive content: the list and preview use
+  `displayPreview`, and revealing requires an explicit per-entry click that resets
+  when the selection changes.
+- Infinite scroll uses `IntersectionObserver` with a 200 px root margin plus a
+  visible "Load more" fallback, which also keeps the list usable in webviews
+  without the observer.
+- Paging is keyset-based, and every page response is tagged with a request token
+  so a slow response for a previous view can never overwrite the current one.
+- Written state is optimistic (pin/favorite toggle immediately) and reverted with
+  an error toast if the backend rejects it.
+
+**Keyboard model** (disabled while typing in an input)
+
+| Key | Action |
+| --- | --- |
+| `⌘F` / `Ctrl+F`, `/` | Focus search |
+| `↑` / `↓` | Move selection |
+| `Enter`, double-click | Copy the entry back to the clipboard |
+| `Delete` | Delete the selected entry |
+| `P` / `F` | Pin / favourite |
+| `Esc` | Close dialog, else clear search |
+
+**States that must be visible, not silent**: backend unavailable (preview mode),
+monitor stopped or erroring, monitoring paused, platform limitations, last item
+skipped and why, invalid settings, failed mutations.
+
+## 8. Testing strategy
 
 | Layer | Tool | What |
 | --- | --- | --- |
 | Core unit | `cargo test -p clipforge-core` | classification, secret detection, previews, hashing, settings validation, exclusion matching, capture policy |
 | Storage integration | `cargo test -p clipforge-core --test history` | migrations, dedupe/promotion, search (FTS + fallback), pagination, pin/favorite filters, retention purge, trimming, collections, blobs |
-| Frontend unit | `vitest` | formatting/grouping/filter helpers, component states with mocked backend |
+| Frontend unit | `vitest` | formatting, day grouping, pagination merge, selection movement, view→query mapping, settings validation |
+| Component | `vitest` + jsdom + Testing Library | `EntryList` (day groups, masking, keyboard, pin/favorite, load-more), `SettingsDialog` (load, validate, save, exclusions), `Sidebar`, and an App-level integration test driving the real `backend.ts` against the mock backend |
 | End-to-end | Playwright + `tauri-driver` | capture → search → copy back → pin (Phase 6) |
 | Platform smoke | GitHub Actions matrix | build + tests on macOS, Windows, Ubuntu; Linux also under Xvfb |
 
-## 8. Technical risks
+## 9. Technical risks
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
@@ -213,7 +249,7 @@ list/search/insert timings in CI and the numbers are recorded in
 | Webview differences across OSes | UI inconsistency | Test on all three in CI; avoid webview-specific APIs; Playwright E2E per platform |
 | macOS notarization / Windows signing | Users cannot install | CI release workflow with signing secrets; clearly documented unsigned dev builds |
 
-## 9. Roadmap
+## 10. Roadmap
 
 Phase 1 (this change) — foundation:
 architecture + database + migrations + validated settings + capture policy +
@@ -229,8 +265,13 @@ integration tests and by type-checking the Windows FFI against the real Windows
 bindings; the actual clipboard round-trip must still be run on each desktop (see
 `docs/platform-matrix.md`).
 
-Phase 3 — UI: history list with infinite scroll, search, preview, pin/favorite,
-delete/clear, settings page, light/dark theme.
+Phase 3 — UI (**implemented**): day-grouped history list with infinite scroll,
+debounced search, preview with masked sensitive content, pin/favorite/delete,
+collections (create, delete, assign), full settings dialog with validation and
+excluded-application management, light/dark/system theme, keyboard navigation,
+toast feedback and honest error/empty/loading states. Verified by 59 frontend
+tests including an App-level integration test against the mock backend, plus
+manual verification in a browser.
 
 Phase 4 — OS integration: tray menu, global shortcut, autostart, minimize-to-tray
 and platform permission handling.

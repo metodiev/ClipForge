@@ -295,3 +295,79 @@ fn settings_reject_invalid_values_and_unknown_entries_fail_cleanly() {
         .add_excluded_app(clipforge_core::AppMatchKind::ExeName, "   ")
         .is_err());
 }
+
+#[test]
+fn collection_filter_pages_only_members() {
+    let mut db = database();
+    let first = capture(&mut db, "first snippet", 1_000);
+    let second = capture(&mut db, "second snippet", 2_000);
+    capture(&mut db, "unrelated", 3_000);
+
+    let collection = db.create_collection("Snippets", None).unwrap();
+    db.add_to_collection(collection.id, first).unwrap();
+    db.add_to_collection(collection.id, second).unwrap();
+
+    let query = EntryQuery {
+        collection_id: Some(collection.id),
+        ..EntryQuery::with_limit(10)
+    };
+    let page = db.list_entries(&query).unwrap();
+    assert_eq!(page.entries.len(), 2);
+    assert_eq!(page.entries[0].id, second);
+    assert_eq!(page.entries[1].id, first);
+
+    // Paging inside a collection keeps the filter.
+    let query = EntryQuery {
+        collection_id: Some(collection.id),
+        limit: 1,
+        ..EntryQuery::with_limit(1)
+    };
+    let page = db.list_entries(&query).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    let next = db
+        .list_entries(&EntryQuery {
+            collection_id: Some(collection.id),
+            cursor: page.next_cursor,
+            ..EntryQuery::with_limit(1)
+        })
+        .unwrap();
+    assert_eq!(next.entries.len(), 1);
+    assert_ne!(next.entries[0].id, page.entries[0].id);
+}
+
+#[test]
+fn history_stats_match_the_visible_entries() {
+    let mut db = database();
+    let pinned = capture(&mut db, "pinned", 1_000);
+    let favorite = capture(&mut db, "favorite", 2_000);
+    capture(&mut db, "password=hunter2", 3_000);
+    capture(&mut db, "https://example.com", 4_000);
+    db.set_pinned(pinned, true).unwrap();
+    db.set_favorite(favorite, true).unwrap();
+
+    let stats = db.history_stats().unwrap();
+    assert_eq!(stats.total, 4);
+    assert_eq!(stats.pinned, 1);
+    assert_eq!(stats.favorites, 1);
+    assert_eq!(stats.sensitive, 1);
+    let url = stats
+        .by_category
+        .iter()
+        .find(|entry| entry.category == Category::Url)
+        .unwrap();
+    assert_eq!(url.count, 1);
+    assert_eq!(
+        stats
+            .by_category
+            .iter()
+            .map(|entry| entry.count)
+            .sum::<u64>(),
+        4
+    );
+
+    // Deleted rows leave the statistics.
+    db.delete_entry(favorite).unwrap();
+    let stats = db.history_stats().unwrap();
+    assert_eq!(stats.total, 3);
+    assert_eq!(stats.favorites, 0);
+}
