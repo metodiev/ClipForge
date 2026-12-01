@@ -15,6 +15,10 @@ Legend: ✅ verified · 🟡 compiled and unit-tested, not exercised on real har
 | Per-application exclusions | 🟡 logic tested | 🟡 | ⛔ ineffective | ⛔ ineffective |
 | Sensitive-content detection | ✅ | ✅ | ✅ | ✅ |
 | History limit, retention, pause | ✅ | ✅ | ✅ | ✅ |
+| Global shortcut registration | ✅ registered on the OS | 🟡 | 🟡 | 🟡 |
+| System tray | 🟡 created without error | 🟡 | 🟡 (needs StatusNotifier/AppIndicator) | 🟡 (same) |
+| Start at login | 🟡 LaunchAgent | 🟡 Run key | 🟡 XDG autostart | 🟡 XDG autostart |
+| Close to tray / hide window | ✅ logic tested, launched with `--minimized` | 🟡 | 🟡 | 🟡 |
 
 ## Evidence
 
@@ -28,6 +32,12 @@ Legend: ✅ verified · 🟡 compiled and unit-tested, not exercised on real har
 | UI logic (grouping, paging merge, selection, view queries, settings validation) | 42 Vitest unit tests |
 | UI components and end-to-end UI flow | 17 jsdom/Testing Library tests, including an App test that drives the real `backend.ts` wrapper against the mock backend |
 | Infinite scroll | Manually verified in a browser: 50 → 100 rows on scroll |
+| Shortcut grammar agrees across core, plugin and UI | 6 Rust tests + 1 cross-check test + 11 TypeScript tests |
+| Shortcut recorder component | 4 jsdom tests (record, cancel, bare-key message, aria state) |
+| Settings warnings surface OS failures | Dialog test asserting `onSaved(settings, warnings)` |
+| Global shortcut registers with the real OS | Verified: launching the binary logged `global shortcut registered shortcut=CmdOrCtrl+Shift+V` on macOS |
+| Tray creation does not crash | Verified: app launched with the tray built, no panics in the log |
+| Autostart helpers | Unit-level only; the plugin writes OS state that the sandbox may block, so it is reported as a warning rather than verified |
 | Copy-back payload reconstruction (text/HTML/image/files) | 5 tests in `src-tauri/src/commands.rs` |
 | PNG encode/decode used by the image path | 3 tests in `src-tauri/src/platform/mod.rs` |
 | On-disk persistence and WAL | 2 tests in `src-tauri/tests/persistence.rs` |
@@ -51,6 +61,20 @@ That runs three checks that overwrite the clipboard:
    application and the detected payload without asserting)
 
 Then run the app itself (`pnpm tauri dev`) and confirm:
+
+**OS integration (Phase 4)**
+
+- the tray icon appears and its menu opens the window;
+- Pause/Resume in the tray updates both the menu label and the in-app banner;
+- the global shortcut (`CmdOrCtrl+Shift+V` by default) hides and reveals the window;
+- changing the shortcut in settings takes effect without restarting, and picking an
+  already-taken combination shows a warning toast;
+- closing the window keeps the app in the tray when "keep running in the tray" is
+  enabled, and quits otherwise;
+- toggling "start at login" produces a login item (verify in System Settings /
+  Task Manager / `~/.config/autostart`) and the launched app starts hidden.
+
+**Clipboard (Phase 2–3)**
 
 - copying text appears in the list within one poll interval;
 - copying the same text twice does not duplicate the entry;

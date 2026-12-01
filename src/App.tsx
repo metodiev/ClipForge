@@ -128,21 +128,25 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [theme]);
 
-  // Keep the selection valid whenever the feed changes.
-  useEffect(() => {
-    setSelectedId((current) => clampSelection(entries, current));
-  }, [entries]);
+  // The selection is derived rather than synchronised in an effect: that keeps
+  // a valid row selected on the very first render (no flash of "nothing
+  // selected") and automatically repairs the selection after a delete or a view
+  // change.
+  const effectiveSelectedId = useMemo(
+    () => clampSelection(entries, selectedId),
+    [entries, selectedId],
+  );
 
   // Reveal the selected row when navigating with the keyboard.
   useEffect(() => {
-    if (selectedId === null) return;
-    const node = document.querySelector<HTMLElement>(`[data-entry-id="${selectedId}"]`);
+    if (effectiveSelectedId === null) return;
+    const node = document.querySelector<HTMLElement>(`[data-entry-id="${effectiveSelectedId}"]`);
     node?.scrollIntoView({ block: "nearest" });
-  }, [selectedId]);
+  }, [effectiveSelectedId]);
 
   const selectedEntry = useMemo(
-    () => entries.find((entry) => entry.id === selectedId) ?? null,
-    [entries, selectedId],
+    () => entries.find((entry) => entry.id === effectiveSelectedId) ?? null,
+    [entries, effectiveSelectedId],
   );
 
   useEffect(() => {
@@ -316,11 +320,11 @@ export default function App() {
       switch (event.key) {
         case "ArrowDown":
           event.preventDefault();
-          setSelectedId((current) => moveSelection(entries, current, 1));
+          setSelectedId(moveSelection(entries, effectiveSelectedId, 1));
           break;
         case "ArrowUp":
           event.preventDefault();
-          setSelectedId((current) => moveSelection(entries, current, -1));
+          setSelectedId(moveSelection(entries, effectiveSelectedId, -1));
           break;
         case "Enter":
           if (selectedEntry) {
@@ -361,6 +365,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     entries,
+    effectiveSelectedId,
     selectedEntry,
     search,
     settingsOpen,
@@ -445,7 +450,7 @@ export default function App() {
         <div className="flex min-h-0 flex-1">
           <EntryList
             entries={entries}
-            selectedId={selectedId}
+            selectedId={effectiveSelectedId}
             onSelect={(entry) => setSelectedId(entry.id)}
             onActivate={handleCopy}
             onTogglePin={handleTogglePin}
@@ -474,10 +479,15 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         theme={theme}
         onThemeChange={setTheme}
-        onSaved={() => {
+        onSaved={(_settings, warnings) => {
           reloadMeta();
           feed.refresh();
-          notify("Settings saved");
+          if (warnings.length > 0) {
+            // Persisted, but the OS refused something (usually the shortcut).
+            notify(warnings.join(" "), "error");
+          } else {
+            notify("Settings saved");
+          }
         }}
       />
 

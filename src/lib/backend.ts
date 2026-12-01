@@ -76,8 +76,17 @@ export function loadSettings(): Promise<Settings> {
   return call<Settings>("get_settings");
 }
 
-export function saveSettings(settings: Settings): Promise<void> {
-  return call<void>("save_settings", { settings });
+export interface SaveOutcome {
+  warnings: string[];
+}
+
+/** Persists settings; the backend reports OS-level failures as warnings. */
+export function saveSettings(settings: Settings): Promise<SaveOutcome> {
+  return call<SaveOutcome>("save_settings", { settings });
+}
+
+export function showMainWindow(): Promise<void> {
+  return call<void>("show_main_window");
 }
 
 export function monitorStatus(): Promise<MonitorStatus> {

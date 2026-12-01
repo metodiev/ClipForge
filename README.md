@@ -32,7 +32,7 @@ Phase 1 (foundation) is implemented and tested:
 | Platform source attribution | ✅ macOS · 🟡 Windows · ⛔ Linux (documented) |
 | UI: day-grouped list, infinite scroll, search, preview, pin/favorite, collections, settings | ✅ 59 frontend tests + browser-verified |
 | Keyboard: ↑/↓, Enter to copy, Delete, P/F, / and ⌘F | ✅ tested |
-| System tray, global shortcut, autostart | ⏳ Phase 4 |
+| System tray, global shortcut, autostart, close-to-tray | ✅ shortcut registered on macOS; tray/autostart need a desktop check |
 | Encryption at rest (SQLCipher) | ⏳ Phase 5, not implemented |
 | Installers, signing, release automation | ⏳ Phase 7 |
 
@@ -89,7 +89,8 @@ runs identically on every platform and in CI. The clipboard integration tests ar
 | Delete selected entry | `Delete` |
 | Pin / favourite selected entry | `P` / `F` |
 | Clear search | `Esc` |
-| Pause or resume capture | Toolbar button or the monitor banner |
+| Pause or resume capture | Toolbar button, monitor banner, or the tray menu |
+| Open / hide ClipForge from anywhere | `⌘⇧V` / `Ctrl+Shift+V` (configurable) |
 
 ## Design principles
 

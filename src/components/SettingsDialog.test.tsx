@@ -35,7 +35,7 @@ import { SettingsDialog } from "./SettingsDialog";
 
 beforeEach(() => {
   backend.loadSettings.mockResolvedValue({ ...SETTINGS });
-  backend.saveSettings.mockResolvedValue(undefined);
+  backend.saveSettings.mockResolvedValue({ warnings: [] });
   backend.listExcludedApps.mockResolvedValue([
     { id: 1, match_kind: "bundle_id" as const, pattern: "com.1password.1password" },
   ]);
@@ -82,7 +82,7 @@ describe("SettingsDialog", () => {
     expect(saved.history_limit).toBe(1234);
     expect(saved.retention_days).toBeNull();
     expect(saved.theme).toBe("system");
-    expect(onSaved).toHaveBeenCalledWith(saved);
+    expect(onSaved).toHaveBeenCalledWith(saved, []);
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -145,6 +145,64 @@ describe("SettingsDialog", () => {
       screen.getByRole("button", { name: "Remove exclusion com.1password.1password" }),
     );
     await waitFor(() => expect(backend.removeExcludedApp).toHaveBeenCalled());
+  });
+
+  it("surfaces OS warnings while still reporting the save", async () => {
+    const user = userEvent.setup();
+    backend.saveSettings.mockResolvedValue({
+      warnings: ['the system refused the shortcut "Super+Q": already in use'],
+    });
+    const { onSaved } = renderDialog();
+    await screen.findByLabelText("Maximum entries");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const [saved, warnings] = onSaved.mock.calls[0];
+    expect((saved as Settings).history_limit).toBe(500);
+    expect(warnings).toEqual(['the system refused the shortcut "Super+Q": already in use']);
+  });
+
+  it("records a new global shortcut", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const recorder = await screen.findByRole("button", { name: "Change global shortcut" });
+    await user.click(recorder);
+    await user.keyboard("{Control>}{Shift>}k{/Shift}{/Control}");
+    expect(screen.getByRole("button", { name: "Change global shortcut" }).textContent).toBe(
+      "Ctrl+Shift+K",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(backend.saveSettings).toHaveBeenCalled());
+    const saved = backend.saveSettings.mock.calls[0][0] as Settings;
+    expect(saved.global_shortcut).toBe("Ctrl+Shift+K");
+  });
+
+  it("explains why a bare key cannot be used as a shortcut", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole("button", { name: "Change global shortcut" }));
+    await user.keyboard("k");
+    expect(await screen.findByText(/at least one modifier/)).toBeTruthy();
+  });
+
+  it("saves the tray and autostart preferences", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(
+      await screen.findByRole("checkbox", {
+        name: "Keep running in the tray when the window is closed",
+      }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: /Start ClipForge when I log in/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(backend.saveSettings).toHaveBeenCalled());
+    const saved = backend.saveSettings.mock.calls[0][0] as Settings;
+    expect(saved.minimize_to_tray).toBe(false);
+    expect(saved.start_at_login).toBe(true);
   });
 
   it("reports load failures without crashing", async () => {

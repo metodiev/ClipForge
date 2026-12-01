@@ -26,7 +26,7 @@ pub use model::{
 pub use monitor::{ClipboardMonitor, MonitorEvent};
 pub use platform::{AppMatchKind, ExcludedApp, ExclusionMatcher, PlatformInfo};
 pub use privacy::{CaptureDecision, CapturePolicy, SkipReason};
-pub use settings::{SensitivePolicy, Settings, Theme};
+pub use settings::{SensitivePolicy, Settings, Shortcut, ShortcutModifier, Theme};
 pub use storage::collections::Collection;
 pub use storage::entries::{EntryCursor, EntryQuery, Page};
 pub use storage::Database;

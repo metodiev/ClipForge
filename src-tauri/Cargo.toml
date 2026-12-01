@@ -17,7 +17,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 clipforge-core = { path = "../crates/clipforge-core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2.4"
+tauri-plugin-autostart = "2.7"
 arboard = "3.7"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true

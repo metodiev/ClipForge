@@ -225,18 +225,85 @@ preview panel · settings dialog.
 monitor stopped or erroring, monitoring paused, platform limitations, last item
 skipped and why, invalid settings, failed mutations.
 
-## 8. Testing strategy
+## 8. Operating-system integration
+
+All of this lives in `src-tauri` and is additive: when a platform cannot provide a
+feature, the window and the global shortcut remain usable and the limitation is
+reported instead of hidden.
+
+### Single owner for window visibility
+
+`src-tauri/src/window.rs` is the only place that shows, hides or focuses the main
+window. The tray, the global shortcut and the frontend all call it, so behaviour
+cannot drift between entry points.
+
+- **Global shortcut** toggles: hides when the window is visible and focused,
+  otherwise reveals and focuses it. That makes one key both summon and dismiss.
+- **Close button** hides the window when "keep running in the tray" is enabled
+  (`WindowEvent::CloseRequested` + `api.prevent_close()`), otherwise the app exits.
+- **Dock icon click** with no visible window reveals it (`RunEvent::Reopen`).
+- **Autostart** launches with `--minimized`, because an app that starts with the
+  session must not steal focus.
+
+### Tray
+
+`src-tauri/src/tray.rs` builds one tray icon with a menu: Open ClipForge, Pause /
+Resume capture, Clear history…, Quit. The pause item's label is synchronised from
+the persisted setting by `tray::sync`, which is called on startup, after a settings
+save, after `set_monitoring`, and after a tray action — so the label is correct no
+matter which surface changed the state.
+
+The tray is additive, never required. On desktops without a tray (plain GNOME
+without an extension) the window and shortcut remain the primary interface.
+
+### Global shortcut
+
+`src-tauri/src/shortcut.rs` registers the accelerator with
+`tauri-plugin-global-shortcut`. Registration is best-effort by design:
+
+1. The accelerator is validated by the **core** parser (`Settings::validate`), so
+   the UI and the shell agree on what is valid.
+2. The plugin has its own grammar; when it rejects an accelerator the core
+   explanation is preferred, so the user sees one consistent message.
+3. If the OS refuses the combination (already owned by another application), the
+   settings are still saved and the failure is returned as a **warning** to the UI,
+   which shows it in an error toast. A silently dead shortcut is worse than a loud
+   one.
+
+The accepted grammar is deliberately identical in three places (core validator,
+plugin, TypeScript validator) and tested in each: modifiers `Ctrl`, `Shift`, `Alt`,
+`Super` (+ aliases `Cmd`/`Command`/`Meta`/`Win`, and `CmdOrCtrl`), keys A–Z, 0–9,
+punctuation, F1–F12 and named keys (`Space`, `Tab`, `Enter`, `Escape`, `Backspace`,
+`Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, arrows).
+
+### Autostart
+
+`src-tauri/src/autostart.rs` uses `tauri-plugin-autostart`: LaunchAgent on macOS, a
+Run key on Windows, an XDG autostart entry on Linux. It reads the current OS state
+first and only writes when it differs, so saving settings repeatedly does not churn
+login items. Failures are warnings, not errors.
+
+### Frontend
+
+- `ShortcutRecorder` records a combination from real key presses (with Escape to
+  cancel, and a clear message when only a bare key is pressed), formats it
+  natively (`⌘⇧V` on macOS, `Ctrl+Shift+V` elsewhere) and validates it before it is
+  sent to the backend.
+- The settings dialog exposes the two previously stored-but-inert preferences
+  ("keep running in the tray", "start at login") and shows backend warnings.
+
+## 9. Testing strategy
 
 | Layer | Tool | What |
 | --- | --- | --- |
 | Core unit | `cargo test -p clipforge-core` | classification, secret detection, previews, hashing, settings validation, exclusion matching, capture policy |
 | Storage integration | `cargo test -p clipforge-core --test history` | migrations, dedupe/promotion, search (FTS + fallback), pagination, pin/favorite filters, retention purge, trimming, collections, blobs |
-| Frontend unit | `vitest` | formatting, day grouping, pagination merge, selection movement, view→query mapping, settings validation |
+| Frontend unit | `vitest` | formatting, day grouping, pagination merge, selection movement, view→query mapping, settings validation, shortcut formatting/recording/validation |
 | Component | `vitest` + jsdom + Testing Library | `EntryList` (day groups, masking, keyboard, pin/favorite, load-more), `SettingsDialog` (load, validate, save, exclusions), `Sidebar`, and an App-level integration test driving the real `backend.ts` against the mock backend |
 | End-to-end | Playwright + `tauri-driver` | capture → search → copy back → pin (Phase 6) |
 | Platform smoke | GitHub Actions matrix | build + tests on macOS, Windows, Ubuntu; Linux also under Xvfb |
 
-## 9. Technical risks
+## 10. Technical risks
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
@@ -249,7 +316,7 @@ skipped and why, invalid settings, failed mutations.
 | Webview differences across OSes | UI inconsistency | Test on all three in CI; avoid webview-specific APIs; Playwright E2E per platform |
 | macOS notarization / Windows signing | Users cannot install | CI release workflow with signing secrets; clearly documented unsigned dev builds |
 
-## 10. Roadmap
+## 11. Roadmap
 
 Phase 1 (this change) — foundation:
 architecture + database + migrations + validated settings + capture policy +
@@ -273,8 +340,10 @@ toast feedback and honest error/empty/loading states. Verified by 59 frontend
 tests including an App-level integration test against the mock backend, plus
 manual verification in a browser.
 
-Phase 4 — OS integration: tray menu, global shortcut, autostart, minimize-to-tray
-and platform permission handling.
+Phase 4 — OS integration (**implemented**): system tray with open / pause-resume /
+clear / quit, configurable global shortcut that toggles the window, start-at-login
+(launching hidden with `--minimized`), close-to-tray behaviour, Dock-icon reopen on
+macOS, and honest reporting when the OS refuses a shortcut or login item.
 
 Phase 5 — privacy: excluded-app management UI, retention enforcement scheduler,
 secure delete, optional SQLCipher encryption with keychain-stored keys.

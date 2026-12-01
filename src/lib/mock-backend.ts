@@ -327,9 +327,17 @@ function handle(command: string, args: Record<string, unknown>): unknown {
         .map(([id]) => id);
     case "get_settings":
       return { ...state.settings };
-    case "save_settings":
-      state.settings = args.settings as Settings;
-      return null;
+    case "save_settings": {
+      const settings = args.settings as Settings;
+      state.settings = settings;
+      // The mock cannot register OS shortcuts, so it reports the failure the way
+      // the real backend would if the combination were taken.
+      const warnings =
+        settings.global_shortcut === "Super+Q"
+          ? ["the system refused the shortcut \"Super+Q\": already in use"]
+          : [];
+      return { warnings };
+    }
     case "monitor_status":
       return monitor();
     case "set_monitoring":

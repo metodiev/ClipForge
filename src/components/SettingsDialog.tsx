@@ -8,12 +8,13 @@ import {
   saveSettings,
 } from "../lib/backend";
 import { formatMib, fromDraft, hasErrors, toDraft, type SettingsDraft } from "../lib/settings";
+import { ShortcutRecorder } from "./ShortcutRecorder";
 import type { AppMatchKind, ExcludedApp, Settings, Theme } from "../lib/types";
 
 interface SettingsDialogProps {
   open: boolean;
   onClose: () => void;
-  onSaved: (settings: Settings) => void;
+  onSaved: (settings: Settings, warnings: string[]) => void;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
 }
@@ -98,9 +99,9 @@ export function SettingsDialog({
     setSaving(true);
     setSaveError(null);
     try {
-      await saveSettings(result.settings);
+      const outcome = await saveSettings(result.settings);
       setSettings(result.settings);
-      onSaved(result.settings);
+      onSaved(result.settings, outcome.warnings);
       onClose();
     } catch (cause) {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
@@ -421,13 +422,48 @@ export function SettingsDialog({
                 <h3 className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase dark:text-slate-500">
                   Shortcut
                 </h3>
-                <p className="mt-1 rounded border border-slate-200 px-2 py-1 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:text-slate-300">
-                  {settings.global_shortcut}
-                </p>
+                <div className="mt-1">
+                  <ShortcutRecorder
+                    value={settings.global_shortcut}
+                    onChange={(accelerator) =>
+                      setSettings({ ...settings, global_shortcut: accelerator })
+                    }
+                  />
+                </div>
                 <p className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
-                  Configurable shortcuts and tray behaviour are added in Phase 4. The value is
-                  stored now so it survives the upgrade.
+                  Opens or hides ClipForge from anywhere. If the system already uses this
+                  combination, saving will report it.
                 </p>
+              </section>
+
+              <section>
+                <h3 className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase dark:text-slate-500">
+                  System
+                </h3>
+                <div className="mt-2 space-y-2">
+                  <label className="flex items-center gap-2 text-[12px] text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={settings.minimize_to_tray}
+                      onChange={(event) =>
+                        setSettings({ ...settings, minimize_to_tray: event.target.checked })
+                      }
+                      className="size-3.5 accent-indigo-600"
+                    />
+                    Keep running in the tray when the window is closed
+                  </label>
+                  <label className="flex items-center gap-2 text-[12px] text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={settings.start_at_login}
+                      onChange={(event) =>
+                        setSettings({ ...settings, start_at_login: event.target.checked })
+                      }
+                      className="size-3.5 accent-indigo-600"
+                    />
+                    Start ClipForge when I log in (hidden in the tray)
+                  </label>
+                </div>
               </section>
             </>
           ) : null}

@@ -124,16 +124,43 @@ pub fn get_settings(state: State<'_, Arc<AppState>>) -> CommandResult<Settings> 
     with_db(&state, |db| db.load_settings())
 }
 
-/// Persists settings and applies them to the running monitor immediately.
+/// Warnings produced while applying settings to the operating system.
+///
+/// The settings are always persisted first; a shortcut the OS refuses or a login
+/// item that cannot be written must not discard the user's other changes, but it
+/// must be reported.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct SaveOutcome {
+    pub warnings: Vec<String>,
+}
+
+/// Persists settings and applies them to the running monitor, the global
+/// shortcut, the tray menu and the login item.
 #[tauri::command]
 pub fn save_settings(
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
     monitor: State<'_, MonitorHandle>,
     settings: Settings,
-) -> CommandResult<()> {
+) -> CommandResult<SaveOutcome> {
     with_db(&state, |db| db.save_settings(&settings))?;
     monitor.reload_settings();
-    Ok(())
+
+    let mut warnings = Vec::new();
+    if let Err(message) = crate::shortcut::apply(&app, &settings.global_shortcut) {
+        warnings.push(message);
+    }
+    if let Err(message) = crate::autostart::apply(&app, settings.start_at_login) {
+        warnings.push(message);
+    }
+    crate::tray::sync(&app);
+    Ok(SaveOutcome { warnings })
+}
+
+/// Reveals the window (used after a tray action or from the frontend).
+#[tauri::command]
+pub fn show_main_window(app: tauri::AppHandle) {
+    crate::window::show_main(&app);
 }
 
 #[tauri::command]
@@ -145,6 +172,7 @@ pub fn monitor_status(monitor: State<'_, MonitorHandle>) -> CommandResult<Monito
 /// a restart, and it applies to the monitor thread immediately.
 #[tauri::command]
 pub fn set_monitoring(
+    app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
     monitor: State<'_, MonitorHandle>,
     enabled: bool,
@@ -153,6 +181,7 @@ pub fn set_monitoring(
     settings.monitoring_enabled = enabled;
     with_db(&state, |db| db.save_settings(&settings))?;
     monitor.reload_settings();
+    crate::tray::sync(&app);
     Ok(monitor.status())
 }
 
