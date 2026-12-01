@@ -1,20 +1,25 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { EntryList } from "./components/EntryList";
+import { MonitorBanner } from "./components/MonitorBanner";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { SearchBar } from "./components/SearchBar";
 import { Sidebar, type View } from "./components/Sidebar";
 import {
+  HISTORY_CHANGED_EVENT,
   backendAvailable,
   clearHistory,
   copyEntry,
   deleteEntry,
   listCollections,
   listEntries,
+  monitorStatus,
   setFavorite,
+  setMonitoring,
   setPinned,
 } from "./lib/backend";
-import type { ClipboardEntry, Collection, EntryCursor, EntryQuery } from "./lib/types";
+import type { ClipboardEntry, Collection, EntryCursor, EntryQuery, MonitorStatus } from "./lib/types";
 
 const PAGE_SIZE = 50;
 type ThemeChoice = "system" | "light" | "dark";
@@ -77,6 +82,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeChoice>(initialTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [status, setStatus] = useState<MonitorStatus | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [togglingMonitor, setTogglingMonitor] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const requestToken = useRef(0);
 
@@ -124,7 +132,7 @@ export default function App() {
       .finally(() => {
         if (token === requestToken.current) setLoading(false);
       });
-  }, [available, query]);
+  }, [available, query, refreshToken]);
 
   useEffect(() => {
     if (!available) return;
@@ -132,6 +140,34 @@ export default function App() {
       .then(setCollections)
       .catch(() => setCollections([]));
   }, [available]);
+
+  useEffect(() => {
+    if (!available) return;
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    listen(HISTORY_CHANGED_EVENT, () => setRefreshToken((token) => token + 1))
+      .then((unlisten) => {
+        if (cancelled) {
+          unlisten();
+        } else {
+          dispose = unlisten;
+        }
+      })
+      .catch(() => {
+        // The window may be closing; nothing to recover.
+      });
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
+  }, [available]);
+
+  useEffect(() => {
+    if (!available) return;
+    monitorStatus()
+      .then(setStatus)
+      .catch(() => setStatus(null));
+  }, [available, refreshToken]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -245,6 +281,17 @@ export default function App() {
       );
   }, [available]);
 
+  const handleToggleMonitoring = useCallback(() => {
+    if (!available || !status || togglingMonitor) return;
+    setTogglingMonitor(true);
+    setMonitoring(status.paused)
+      .then(setStatus)
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : String(cause)),
+      )
+      .finally(() => setTogglingMonitor(false));
+  }, [available, status, togglingMonitor]);
+
   const selectedEntry = entries.find((entry) => entry.id === selectedId) ?? null;
 
   return (
@@ -266,18 +313,38 @@ export default function App() {
           </div>
         ) : null}
 
+        {available && status ? (
+          <MonitorBanner
+            status={status}
+            onToggle={handleToggleMonitoring}
+            busy={togglingMonitor}
+          />
+        ) : null}
+
         <div className="flex items-center justify-between px-4 pt-3">
           <h1 className="text-[13px] font-semibold">
             {view.kind === "all" ? "All items" : view.kind === "pinned" ? "Pinned" : view.kind === "favorites" ? "Favorites" : "Category"}
           </h1>
-          <button
-            type="button"
-            onClick={handleClearHistory}
-            disabled={!available}
-            className="text-[11px] text-slate-400 hover:text-rose-600 disabled:opacity-50"
-          >
-            Clear history
-          </button>
+          <div className="flex items-center gap-3">
+            {available ? (
+              <button
+                type="button"
+                onClick={handleToggleMonitoring}
+                disabled={!status || togglingMonitor}
+                className="text-[11px] text-slate-500 hover:text-indigo-600 disabled:opacity-50 dark:text-slate-400"
+              >
+                {status?.paused ? "Resume capture" : "Pause capture"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={handleClearHistory}
+              disabled={!available}
+              className="text-[11px] text-slate-400 hover:text-rose-600 disabled:opacity-50"
+            >
+              Clear history
+            </button>
+          </div>
         </div>
 
         <SearchBar

@@ -13,6 +13,7 @@ pub enum SkipReason {
     SensitiveContent,
     ImagesDisabled,
     ImageTooLarge,
+    TextTooLarge,
 }
 
 /// What the capture pipeline should do with a clipboard change.
@@ -32,6 +33,7 @@ pub struct CapturePolicy {
     sensitive_policy: SensitivePolicy,
     store_images: bool,
     max_image_bytes: u64,
+    max_text_bytes: u64,
 }
 
 impl CapturePolicy {
@@ -41,6 +43,7 @@ impl CapturePolicy {
             sensitive_policy: settings.sensitive_policy,
             store_images: settings.store_images,
             max_image_bytes: settings.max_image_bytes,
+            max_text_bytes: settings.max_text_bytes,
         }
     }
 
@@ -62,6 +65,8 @@ impl CapturePolicy {
             if bytes.len() as u64 > self.max_image_bytes {
                 return CaptureDecision::Skip(SkipReason::ImageTooLarge);
             }
+        } else if payload.size_bytes() > self.max_text_bytes {
+            return CaptureDecision::Skip(SkipReason::TextTooLarge);
         }
 
         let sensitivity = sensitive::detect(payload);

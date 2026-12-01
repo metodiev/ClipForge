@@ -1,7 +1,10 @@
 use clipforge_core::Database;
+use std::sync::Arc;
 use tauri::Manager;
 
 mod commands;
+mod monitor;
+pub mod platform;
 pub mod state;
 mod storage;
 
@@ -27,11 +30,14 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let path = database_path(app.handle())?;
             let db = Database::open(&path).map_err(|error| error.to_string())?;
-            app.manage(AppState::new(db));
+            // The monitor thread shares the same state, so it is managed as an
+            // Arc instead of being owned by the Tauri state container.
+            let state = Arc::new(AppState::new(db));
+            app.manage(Arc::clone(&state));
+            app.manage(monitor::spawn(app.handle().clone(), state));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -45,7 +51,11 @@ pub fn run() {
             commands::list_collections,
             commands::get_settings,
             commands::save_settings,
-            commands::capture_context,
+            commands::monitor_status,
+            commands::set_monitoring,
+            commands::list_excluded_apps,
+            commands::add_excluded_app,
+            commands::remove_excluded_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClipForge");

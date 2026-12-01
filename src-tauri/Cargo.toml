@@ -18,9 +18,25 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 clipforge-core = { path = "../crates/clipforge-core" }
 tauri = { version = "2", features = [] }
-tauri-plugin-clipboard-manager = "2"
+arboard = "3.7"
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true
+tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 
 [dev-dependencies]
 tempfile = "3"
+serde_json = "1"

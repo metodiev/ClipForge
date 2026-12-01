@@ -1,106 +1,272 @@
-use clipforge_core::{
-    ClipboardEntry, Collection, Database, EntryQuery, Page, Settings, SourceApplication,
-};
-use tauri::{AppHandle, State};
-use tauri_plugin_clipboard_manager::ClipboardExt;
+use std::sync::Arc;
 
+use clipforge_core::{
+    ClipboardEntry, ClipboardPayload, Collection, Database, EntryQuery, Page, Settings,
+};
+use tauri::State;
+
+use crate::monitor::{MonitorHandle, MonitorStatus};
 use crate::state::AppState;
 use crate::storage::now_ms;
 
 type CommandResult<T> = std::result::Result<T, String>;
 
-fn describe(error: impl std::fmt::Display) -> String {
-    error.to_string()
-}
-
 fn with_db<T>(
-    state: &State<'_, AppState>,
+    state: &State<'_, Arc<AppState>>,
     action: impl FnOnce(&mut Database) -> clipforge_core::Result<T>,
 ) -> CommandResult<T> {
-    state.with_db(action).map_err(describe)
+    state.with_db(action).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn list_entries(state: State<'_, AppState>, query: EntryQuery) -> CommandResult<Page> {
+pub fn list_entries(state: State<'_, Arc<AppState>>, query: EntryQuery) -> CommandResult<Page> {
     with_db(&state, |db| db.list_entries(&query))
 }
 
 #[tauri::command]
-pub fn get_entry(state: State<'_, AppState>, id: i64) -> CommandResult<ClipboardEntry> {
+pub fn get_entry(state: State<'_, Arc<AppState>>, id: i64) -> CommandResult<ClipboardEntry> {
     with_db(&state, |db| db.get_entry(id))
 }
 
-/// Copies a text/HTML entry back to the system clipboard and promotes it.
+/// Copies an entry back to the system clipboard and promotes it in history.
 ///
-/// Image and file payloads are rejected instead of silently writing something
-/// different from what the user selected; native copy-back for them lands in
-/// Phase 2 alongside the platform modules.
+/// The write is performed by the monitor thread so the clipboard has a single
+/// owner and the resulting clipboard change is recognised as ClipForge's own
+/// write (and therefore not captured as a new entry).
 #[tauri::command]
-pub fn copy_entry(app: AppHandle, state: State<'_, AppState>, id: i64) -> CommandResult<()> {
-    let (text, kind) = with_db(&state, |db| {
-        let entry = db.get_entry(id)?;
-        Ok((
-            entry
-                .content
-                .clone()
-                .unwrap_or_else(|| entry.preview.clone()),
-            entry.payload_kind,
-        ))
-    })?;
+pub fn copy_entry(
+    state: State<'_, Arc<AppState>>,
+    monitor: State<'_, MonitorHandle>,
+    id: i64,
+) -> CommandResult<()> {
+    let payload = with_db(&state, |db| payload_for(db, id))?;
+    monitor.write(payload)?;
+    with_db(&state, |db| db.touch_entry(id, now_ms()))
+}
 
-    match kind {
-        clipforge_core::PayloadKind::Text | clipforge_core::PayloadKind::Html => {
-            app.clipboard()
-                .write_text(text)
-                .map_err(|error| format!("could not write to the clipboard: {error}"))?;
-            with_db(&state, |db| db.touch_entry(id, now_ms()))?;
-            Ok(())
+/// Rebuilds the stored payload for an entry, including blob-backed images.
+fn payload_for(db: &Database, id: i64) -> clipforge_core::Result<ClipboardPayload> {
+    use clipforge_core::PayloadKind;
+
+    let entry = db.get_entry(id)?;
+    match entry.payload_kind {
+        PayloadKind::Text => entry
+            .content
+            .map(|text| ClipboardPayload::Text { text })
+            .ok_or_else(|| missing_payload(id, "text")),
+        PayloadKind::Html => {
+            let html = entry
+                .content_html
+                .ok_or_else(|| missing_payload(id, "HTML"))?;
+            Ok(ClipboardPayload::Html {
+                html,
+                text: entry.content,
+            })
         }
-        clipforge_core::PayloadKind::Image | clipforge_core::PayloadKind::Files => Err(
-            "Copying image and file entries back to the clipboard is not implemented yet.".into(),
-        ),
+        PayloadKind::Image => {
+            let blob = db
+                .get_blob(id)?
+                .ok_or_else(|| missing_payload(id, "image"))?;
+            Ok(ClipboardPayload::Image {
+                mime: blob.mime,
+                bytes: blob.data,
+            })
+        }
+        PayloadKind::Files => Ok(ClipboardPayload::Files {
+            paths: entry
+                .content
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }),
+    }
+}
+
+fn missing_payload(id: i64, kind: &str) -> clipforge_core::CoreError {
+    clipforge_core::CoreError::InvalidSetting {
+        key: "entry",
+        reason: format!("entry {id} has no stored {kind} payload"),
     }
 }
 
 #[tauri::command]
-pub fn delete_entry(state: State<'_, AppState>, id: i64) -> CommandResult<()> {
+pub fn delete_entry(state: State<'_, Arc<AppState>>, id: i64) -> CommandResult<()> {
     with_db(&state, |db| db.delete_entry(id))
 }
 
 #[tauri::command]
-pub fn clear_history(state: State<'_, AppState>, include_protected: bool) -> CommandResult<u64> {
+pub fn clear_history(
+    state: State<'_, Arc<AppState>>,
+    include_protected: bool,
+) -> CommandResult<u64> {
     with_db(&state, |db| db.clear_history(include_protected))
 }
 
 #[tauri::command]
-pub fn set_pinned(state: State<'_, AppState>, id: i64, pinned: bool) -> CommandResult<()> {
+pub fn set_pinned(state: State<'_, Arc<AppState>>, id: i64, pinned: bool) -> CommandResult<()> {
     with_db(&state, |db| db.set_pinned(id, pinned))
 }
 
 #[tauri::command]
-pub fn set_favorite(state: State<'_, AppState>, id: i64, favorite: bool) -> CommandResult<()> {
+pub fn set_favorite(state: State<'_, Arc<AppState>>, id: i64, favorite: bool) -> CommandResult<()> {
     with_db(&state, |db| db.set_favorite(id, favorite))
 }
 
 #[tauri::command]
-pub fn list_collections(state: State<'_, AppState>) -> CommandResult<Vec<Collection>> {
+pub fn list_collections(state: State<'_, Arc<AppState>>) -> CommandResult<Vec<Collection>> {
     with_db(&state, |db| db.list_collections())
 }
 
 #[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> CommandResult<Settings> {
+pub fn get_settings(state: State<'_, Arc<AppState>>) -> CommandResult<Settings> {
     with_db(&state, |db| db.load_settings())
 }
 
+/// Persists settings and applies them to the running monitor immediately.
 #[tauri::command]
-pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> CommandResult<()> {
-    with_db(&state, |db| db.save_settings(&settings))
+pub fn save_settings(
+    state: State<'_, Arc<AppState>>,
+    monitor: State<'_, MonitorHandle>,
+    settings: Settings,
+) -> CommandResult<()> {
+    with_db(&state, |db| db.save_settings(&settings))?;
+    monitor.reload_settings();
+    Ok(())
 }
 
-/// Foreground application of the last capture; empty until the platform
-/// modules land in Phase 2. Kept as a command so the UI can show "unknown"
-/// truthfully instead of guessing.
 #[tauri::command]
-pub fn capture_context() -> CommandResult<Option<SourceApplication>> {
-    Ok(None)
+pub fn monitor_status(monitor: State<'_, MonitorHandle>) -> CommandResult<MonitorStatus> {
+    Ok(monitor.status())
+}
+
+/// Pauses or resumes clipboard capture. The choice is persisted, so it survives
+/// a restart, and it applies to the monitor thread immediately.
+#[tauri::command]
+pub fn set_monitoring(
+    state: State<'_, Arc<AppState>>,
+    monitor: State<'_, MonitorHandle>,
+    enabled: bool,
+) -> CommandResult<MonitorStatus> {
+    let mut settings = with_db(&state, |db| db.load_settings())?;
+    settings.monitoring_enabled = enabled;
+    with_db(&state, |db| db.save_settings(&settings))?;
+    monitor.reload_settings();
+    Ok(monitor.status())
+}
+
+#[tauri::command]
+pub fn list_excluded_apps(
+    state: State<'_, Arc<AppState>>,
+) -> CommandResult<Vec<clipforge_core::ExcludedApp>> {
+    with_db(&state, |db| db.list_excluded_apps())
+}
+
+#[tauri::command]
+pub fn add_excluded_app(
+    state: State<'_, Arc<AppState>>,
+    monitor: State<'_, MonitorHandle>,
+    match_kind: clipforge_core::AppMatchKind,
+    pattern: String,
+) -> CommandResult<bool> {
+    let added = with_db(&state, |db| db.add_excluded_app(match_kind, &pattern))?;
+    if added {
+        monitor.reload_settings();
+    }
+    Ok(added)
+}
+
+#[tauri::command]
+pub fn remove_excluded_app(
+    state: State<'_, Arc<AppState>>,
+    monitor: State<'_, MonitorHandle>,
+    id: i64,
+) -> CommandResult<bool> {
+    let removed = with_db(&state, |db| db.remove_excluded_app(id))?;
+    if removed {
+        monitor.reload_settings();
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn database_with(payload: ClipboardPayload) -> (Database, i64) {
+        let mut db = Database::open_in_memory().unwrap();
+        let entry = clipforge_core::NewEntry {
+            category: clipforge_core::classify::classify(&payload),
+            preview: clipforge_core::preview::build_preview(&payload),
+            content_hash: clipforge_core::hash::content_hash(&payload),
+            is_sensitive: false,
+            source_app: Default::default(),
+            now: 1_000,
+            expires_at: None,
+            payload,
+        };
+        let outcome = db.insert_or_promote(&entry).unwrap();
+        (db, outcome.entry_id)
+    }
+
+    #[test]
+    fn rebuilds_text_entries() {
+        let (db, id) = database_with(ClipboardPayload::Text {
+            text: "hello".into(),
+        });
+        assert_eq!(
+            payload_for(&db, id).unwrap(),
+            ClipboardPayload::Text {
+                text: "hello".into()
+            }
+        );
+    }
+
+    #[test]
+    fn rebuilds_html_entries_with_their_plain_text() {
+        let (db, id) = database_with(ClipboardPayload::Html {
+            html: "<b>rich</b>".into(),
+            text: Some("rich".into()),
+        });
+        let payload = payload_for(&db, id).unwrap();
+        assert_eq!(
+            payload,
+            ClipboardPayload::Html {
+                html: "<b>rich</b>".into(),
+                text: Some("rich".into()),
+            }
+        );
+        assert_eq!(payload.html(), Some("<b>rich</b>"));
+    }
+
+    #[test]
+    fn rebuilds_image_entries_from_the_blob_table() {
+        let (db, id) = database_with(ClipboardPayload::Image {
+            mime: "image/png".into(),
+            bytes: vec![1, 2, 3, 4],
+        });
+        let payload = payload_for(&db, id).unwrap();
+        assert_eq!(payload.image(), Some(("image/png", &[1u8, 2, 3, 4][..])));
+    }
+
+    #[test]
+    fn rebuilds_file_entries_as_path_lists() {
+        let (db, id) = database_with(ClipboardPayload::Files {
+            paths: vec!["/tmp/a.txt".into(), "/tmp/b.txt".into()],
+        });
+        assert_eq!(
+            payload_for(&db, id).unwrap(),
+            ClipboardPayload::Files {
+                paths: vec!["/tmp/a.txt".into(), "/tmp/b.txt".into()]
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_entry_reports_not_found() {
+        let db = Database::open_in_memory().unwrap();
+        let error = payload_for(&db, 4242).unwrap_err().to_string();
+        assert!(error.contains("4242"), "{error}");
+    }
 }

@@ -39,6 +39,22 @@ impl CaptureService {
         source: SourceApplication,
         now: i64,
     ) -> Result<CaptureResult> {
+        let hash = content_hash(&payload);
+        self.handle_hashed(db, payload, source, now, hash)
+    }
+
+    /// Same as [`Self::handle`] but reuses a hash the caller already computed.
+    ///
+    /// The monitor hashes every observation to detect clipboard changes, so
+    /// accepting the hash here avoids hashing large images twice.
+    pub fn handle_hashed(
+        &self,
+        db: &mut Database,
+        payload: ClipboardPayload,
+        source: SourceApplication,
+        now: i64,
+        content_hash: [u8; 32],
+    ) -> Result<CaptureResult> {
         let (category, preview, is_sensitive) = match self.policy.evaluate(&payload, &source) {
             CaptureDecision::Skip(reason) => return Ok(CaptureResult::Skipped(reason)),
             CaptureDecision::Store {
@@ -49,7 +65,7 @@ impl CaptureService {
         };
 
         let entry = NewEntry {
-            content_hash: content_hash(&payload),
+            content_hash,
             payload,
             category,
             preview,

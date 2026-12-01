@@ -23,6 +23,12 @@ platforms. You can expect an acknowledgement within 72 hours.
 
 ## Known limitations (do not assume otherwise)
 
+- **Pasteboard opt-out markers are not honoured yet.** Password managers tell
+  clipboard managers not to record an item by writing `org.nspasteboard.ConcealedType`
+  (macOS) or excluding formats such as `x-kde-passwordManagerHint` (Linux).
+  ClipForge does not inspect those markers in Phase 2, so configure the password
+  manager as an excluded application (bundle id / executable) until this lands in
+  Phase 5. This is tracked in `docs/platform-matrix.md`.
 - **Encryption at rest is not implemented yet.** The database is unencrypted;
   SQLCipher integration is planned for Phase 5. Anyone with filesystem access to
   your user account can read it.

@@ -32,13 +32,19 @@ pub struct Settings {
     pub history_limit: u32,
     pub retention_days: Option<u32>,
     pub store_images: bool,
+    /// Capture rich HTML (with its plain-text alternative) instead of plain text.
     pub capture_html: bool,
+    /// Phase 4: registered with the OS login items. Stored but not yet applied.
     pub start_at_login: bool,
+    /// Phase 4: closing the window hides it instead of exiting. Stored but not
+    /// yet applied.
     pub minimize_to_tray: bool,
     pub theme: Theme,
     pub sensitive_policy: SensitivePolicy,
     pub poll_interval_ms: u64,
     pub max_image_bytes: u64,
+    /// Largest text-like payload (text, HTML, file lists) that is stored.
+    pub max_text_bytes: u64,
     pub global_shortcut: String,
 }
 
@@ -56,6 +62,7 @@ impl Default for Settings {
             sensitive_policy: SensitivePolicy::Flag,
             poll_interval_ms: 500,
             max_image_bytes: 8 * 1024 * 1024,
+            max_text_bytes: 1024 * 1024,
             global_shortcut: "CmdOrCtrl+Shift+V".into(),
         }
     }
@@ -69,6 +76,8 @@ pub const POLL_INTERVAL_MIN_MS: u64 = 100;
 pub const POLL_INTERVAL_MAX_MS: u64 = 10_000;
 pub const MAX_IMAGE_BYTES_MIN: u64 = 64 * 1024;
 pub const MAX_IMAGE_BYTES_MAX: u64 = 256 * 1024 * 1024;
+pub const MAX_TEXT_BYTES_MIN: u64 = 1024;
+pub const MAX_TEXT_BYTES_MAX: u64 = 64 * 1024 * 1024;
 
 impl Settings {
     /// Rejects values that would break the capture pipeline or the UI.
@@ -99,6 +108,12 @@ impl Settings {
             return Err(invalid(
                 "maxImageBytes",
                 format!("must be between {MAX_IMAGE_BYTES_MIN} and {MAX_IMAGE_BYTES_MAX}"),
+            ));
+        }
+        if !(MAX_TEXT_BYTES_MIN..=MAX_TEXT_BYTES_MAX).contains(&self.max_text_bytes) {
+            return Err(invalid(
+                "maxTextBytes",
+                format!("must be between {MAX_TEXT_BYTES_MIN} and {MAX_TEXT_BYTES_MAX}"),
             ));
         }
         if self.global_shortcut.trim().is_empty() || self.global_shortcut.len() > 64 {

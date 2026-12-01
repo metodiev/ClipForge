@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { ClipboardEntry, Collection, EntryQuery, Page, Settings } from "./types";
+import type {
+  AppMatchKind,
+  ClipboardEntry,
+  Collection,
+  EntryQuery,
+  ExcludedApp,
+  MonitorStatus,
+  Page,
+  Settings,
+} from "./types";
 
 /**
  * The webview runs in a plain browser during `pnpm dev`, where there is no Rust
@@ -57,3 +66,27 @@ export function loadSettings(): Promise<Settings> {
 export function saveSettings(settings: Settings): Promise<void> {
   return call<void>("save_settings", { settings });
 }
+
+export function monitorStatus(): Promise<MonitorStatus> {
+  return call<MonitorStatus>("monitor_status");
+}
+
+/** Pauses or resumes capture; the choice is persisted by the backend. */
+export function setMonitoring(enabled: boolean): Promise<MonitorStatus> {
+  return call<MonitorStatus>("set_monitoring", { enabled });
+}
+
+export function listExcludedApps(): Promise<ExcludedApp[]> {
+  return call<ExcludedApp[]>("list_excluded_apps");
+}
+
+export function addExcludedApp(match_kind: AppMatchKind, pattern: string): Promise<boolean> {
+  return call<boolean>("add_excluded_app", { matchKind: match_kind, pattern });
+}
+
+export function removeExcludedApp(id: number): Promise<boolean> {
+  return call<boolean>("remove_excluded_app", { id });
+}
+
+/** Fires when the backend stored an entry. The payload contains ids only. */
+export const HISTORY_CHANGED_EVENT = "clipforge://history-changed";

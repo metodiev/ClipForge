@@ -9,6 +9,7 @@ pub mod classify;
 pub mod error;
 pub mod hash;
 pub mod model;
+pub mod monitor;
 pub mod platform;
 pub mod preview;
 pub mod privacy;
@@ -22,6 +23,7 @@ pub use model::{
     Category, ClipboardEntry, ClipboardPayload, InsertOutcome, NewEntry, PayloadKind,
     SourceApplication, StoredBlob,
 };
+pub use monitor::{ClipboardMonitor, MonitorEvent};
 pub use platform::{AppMatchKind, ExcludedApp, ExclusionMatcher, PlatformInfo};
 pub use privacy::{CaptureDecision, CapturePolicy, SkipReason};
 pub use settings::{SensitivePolicy, Settings, Theme};

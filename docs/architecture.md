@@ -52,17 +52,69 @@ Platform code implements the `PlatformInfo` trait; everything else is portable.
 
 ## 3. Capture pipeline
 
-1. Platform layer observes a clipboard change and produces a `ClipboardPayload`
-   plus the foreground `SourceApplication`.
-2. `CaptureService::handle` runs `CapturePolicy::evaluate` **before any write**:
-   empty payloads, excluded applications, disabled images, oversize images and
-   (optionally) sensitive content are rejected.
-3. Accepted payloads are hashed (`sha256` over kind + bytes), classified and
+1. The monitor thread reads the clipboard (`arboard`) and produces a
+   `ClipboardPayload` plus the foreground `SourceApplication`.
+2. `ClipboardMonitor::observe` applies change detection, pause semantics and
+   self-write suppression *before* any work is done (see below).
+3. `CapturePolicy::evaluate` runs **before any write**: empty payloads, excluded
+   applications, disabled images, oversize text/images and (optionally)
+   sensitive content are rejected.
+4. Accepted payloads are hashed (`sha256` over kind + bytes), classified and
    previewed.
-4. `Database::insert_or_promote` inserts, or promotes the existing live row with
+5. `Database::insert_or_promote` inserts, or promotes the existing live row with
    the same hash (re-copy moves it to the top instead of duplicating).
-5. `trim_to_limit` enforces capacity; pinned and favorite entries never count
+6. `trim_to_limit` enforces capacity; pinned and favorite entries never count
    against it and are never trimmed.
+
+### Monitor thread model
+
+There is exactly **one** thread that touches the OS clipboard (`src-tauri/src/monitor.rs`,
+thread name `clipforge-clipboard`). This is a correctness requirement, not a
+performance choice:
+
+- `arboard` must create and use an X11 clipboard from a single thread;
+- Windows serialises clipboard access per thread and warns about concurrent use;
+- copy-back writes must be observed by the same actor that suppresses their echo.
+
+Tauri commands never call the OS clipboard. `copy_entry` sends a `Write` command
+to the monitor thread and waits (3 s timeout) for the result.
+
+Change detection is polling-based on every platform. macOS has no pasteboard
+change notification; Windows event-driven notification needs a message-only
+window on the UI thread; X11 needs an `XFixes` listener. A single cheap poll
+(one clipboard read per `poll_interval_ms`, default 500 ms, minimum 100 ms)
+gives identical semantics everywhere and avoids three platform-specific
+message loops. If idle CPU ever becomes measurable, Windows and X11 can move to
+event notification without changing the core state machine.
+
+### Change detection, duplicates and self-writes
+
+`ClipboardMonitor` keeps the hash of the last observed payload:
+
+| Situation | Behaviour |
+| --- | --- |
+| Same payload observed again on the next poll | `Unchanged`; no database write, `last_copied_at` is **not** bumped |
+| Content seen before but not the last one | `Promoted`; the existing row moves to the top |
+| Payload written by ClipForge (copy-back) | `SelfWrite`; recorded in a bounded suppression queue and never captured |
+| Write fails after being registered | Suppression entry is cancelled, so the next genuine copy is captured |
+| Monitoring paused | `Paused`; the hash is tracked but nothing is written |
+| Resumed | The current clipboard is *primed* (recorded, not captured), so content copied while paused is not back-filled |
+| Clipboard cleared | Observed state resets, so copying the previous content again is a new capture |
+
+### Pause semantics
+
+`monitoring_enabled` is persisted (so it survives a restart) and is the single
+source of truth for pause. While paused the thread does not read the clipboard
+at all, so a paused ClipForge costs nothing beyond a 250 ms wake-up to check for
+commands.
+
+### Reading priority
+
+Files → image → HTML (+ plain-text alternative) → text. Copying files also
+exposes their paths as text, and many applications put an image plus a filename
+on the pasteboard, so text is only used when no richer representation exists.
+Oversize payloads are rejected during the read (`ReadOutcome::TooLarge`) so they
+are never encoded (images) or copied into the database just to be discarded.
 
 ## 4. Cross-platform clipboard challenges
 
@@ -167,8 +219,15 @@ Phase 1 (this change) — foundation:
 architecture + database + migrations + validated settings + capture policy +
 storage/search + collections + core tests + frontend shell + CI skeleton.
 
-Phase 2 — capture: platform clipboard readers/writers, change detection, the
-polling coordinator, self-write suppression, tray pause/resume state.
+Phase 2 — capture (**implemented, pending hardware verification**): `arboard`
+readers/writers for text, HTML, images (PNG-encoded) and file lists; the
+single-thread monitor with change detection, duplicate promotion, self-write
+suppression, pause/resume priming and live settings reload; copy-back for all
+four payload kinds; macOS source attribution via `NSWorkspace`; Windows
+attribution via the foreground window's process image. Verified by unit and
+integration tests and by type-checking the Windows FFI against the real Windows
+bindings; the actual clipboard round-trip must still be run on each desktop (see
+`docs/platform-matrix.md`).
 
 Phase 3 — UI: history list with infinite scroll, search, preview, pin/favorite,
 delete/clear, settings page, light/dark theme.

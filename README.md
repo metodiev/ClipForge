@@ -19,21 +19,27 @@ Phase 1 (foundation) is implemented and tested:
 | --- | --- |
 | Architecture, stack decisions, risk register | ✅ [docs/architecture.md](docs/architecture.md) |
 | SQLite schema + embedded migrations | ✅ [migrations/0001_init.sql](migrations/0001_init.sql), [docs/database.md](docs/database.md) |
-| Storage: entries, dedupe/promotion, soft delete, retention, trimming | ✅ `clipforge-core` (59 tests) |
+| Storage: entries, dedupe/promotion, soft delete, retention, trimming | ✅ `clipforge-core` (81 tests) |
 | Search: FTS5 trigram + LIKE fallback, filters, keyset pagination | ✅ |
 | Classification (text/code/url/email/image/files), previews, hashing | ✅ |
 | Privacy gate: excluded apps, sensitive-content detection, size limits | ✅ |
-| Settings validation + persistence | ✅ |
+| Settings validation + persistence, live reload | ✅ |
 | Custom collections | ✅ |
 | Measured 50k-entry performance baseline | ✅ [docs/performance.md](docs/performance.md) |
-| React/Tailwind UI shell (verified in browser) | 🚧 read-only, no capture yet |
-| Tauri shell (commands, tray, global shortcut, clipboard monitor) | 🚧 IPC commands done; OS integration Phase 2–4 |
+| Clipboard monitor: change detection, duplicate promotion, self-write suppression, pause/resume | ✅ logic tested (11 monitor tests) |
+| Capture: text, HTML, PNG images, file lists | 🟡 implemented, needs a real desktop to verify |
+| Copy-back to the clipboard (all four payload kinds) | ✅ payload reconstruction tested; clipboard write needs a desktop |
+| Platform source attribution | ✅ macOS · 🟡 Windows · ⛔ Linux (documented) |
+| React/Tailwind UI: list, search, preview, pin/favorite, pause, live refresh | ✅ build + browser-verified |
+| System tray, global shortcut, autostart | ⏳ Phase 4 |
 | Encryption at rest (SQLCipher) | ⏳ Phase 5, not implemented |
 | Installers, signing, release automation | ⏳ Phase 7 |
 
-Clipboard monitoring does **not** ship yet; see the roadmap in
-[docs/architecture.md](docs/architecture.md#9-roadmap). Nothing in this repository
-claims to work that has not been tested.
+Clipboard capture is implemented but has **not** been exercised against a real
+desktop pasteboard yet — the development environment used to build it has no
+display server. Run the manual checks in
+[docs/platform-matrix.md](docs/platform-matrix.md) before relying on it. Nothing
+in this repository claims to work that has not been tested.
 
 ## Repository layout
 
@@ -55,16 +61,19 @@ Prerequisites: Rust stable, Node.js 20+, pnpm 10.
 
 ```bash
 pnpm install            # frontend dependencies
+pnpm tauri dev          # run the desktop app (captures the clipboard)
 pnpm test               # Vitest unit tests
 pnpm build              # TypeScript + Vite production build
 
-cargo test -p clipforge-core            # core unit + storage tests
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
+cargo test --workspace                  # core, shell and storage tests
+cargo test -p clipforge --test clipboard -- --ignored   # real clipboard round-trip
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
 ```
 
 The core crate has no OS or GUI dependencies, so `cargo test -p clipforge-core`
-runs identically on every platform and in CI.
+runs identically on every platform and in CI. The clipboard integration tests are
+`#[ignore]`d because they overwrite your clipboard and need a desktop session.
 
 ## Design principles
 

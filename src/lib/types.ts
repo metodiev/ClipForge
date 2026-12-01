@@ -71,5 +71,29 @@ export interface Settings {
   sensitive_policy: SensitivePolicy;
   poll_interval_ms: number;
   max_image_bytes: number;
+  max_text_bytes: number;
   global_shortcut: string;
+}
+
+export interface PlatformCapabilities {
+  background_monitoring: boolean;
+  source_attribution: boolean;
+  notes: string;
+}
+
+export interface MonitorStatus {
+  running: boolean;
+  paused: boolean;
+  capabilities: PlatformCapabilities | null;
+  last_capture_at: number | null;
+  last_skip: string | null;
+  last_error: string | null;
+}
+
+export type AppMatchKind = "bundle_id" | "exe_name" | "wm_class";
+
+export interface ExcludedApp {
+  id: number;
+  match_kind: AppMatchKind;
+  pattern: string;
 }

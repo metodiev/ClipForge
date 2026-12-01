@@ -130,6 +130,7 @@ fn settings_use_snake_case_keys_and_roundtrip() {
         "sensitive_policy",
         "poll_interval_ms",
         "max_image_bytes",
+        "max_text_bytes",
         "global_shortcut",
     ] {
         assert!(value.get(key).is_some(), "missing settings key {key}");
